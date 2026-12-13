@@ -1,10 +1,28 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   File,
   FolderOpen,
   Check,
-  Settings,
+  SlidersHorizontal,
+  Feather,
+  Moon,
+  Sun,
+  Undo2,
+  Redo2,
+  Search,
+  Copy,
+  Quote,
+  Keyboard,
+  Palette,
+  Printer,
+  Files,
   Download,
   ChevronDown,
   Pencil,
@@ -26,25 +44,22 @@ import {
   X,
   Upload,
 } from "lucide-react";
-import MarkdownIt from "markdown-it";
-import hljs from "highlight.js/lib/common";
+import { renderMarkdown, toggleTask } from "./renderMarkdown";
+import { fontNames } from "./fonts";
 import Editor from "./Editor";
 import { save, remove, createFile, loadFiles } from "./storage";
 import "./style.css";
+import Paper from "./Paper";
+import { themes } from "./themes";
 
-const md = new MarkdownIt({
-  highlight(code, lang) {
-    return lang && hljs.getLanguage(lang)
-      ? hljs.highlight(code, { language: lang }).value
-      : "";
-  },
-});
-const renderImage = md.renderer.rules.image;
-md.renderer.rules.image = (tokens, i, ...rest) => {
-  const t = tokens[i];
-  if (/^data:image\/(png|jpeg);base64,/i.test(t.attrGet("src")))
-    return renderImage(tokens, i, ...rest);
-  return md.utils.escapeHtml(t.content || "[External image blocked]");
+const examples = {
+  Checklist: "- [ ] First task\n- [x] Completed task",
+  "Nested list": "- Parent\n  - Child\n    - Detail",
+  "Code block": '\x60\x60\x60js\nconsole.log("Hello!");\n\x60\x60\x60',
+  "LaTeX equation": "$$\nE = mc^2\n$$",
+  "Mermaid diagram":
+    "\x60\x60\x60mermaid\nflowchart LR\n  A[Write] --> B[Preview] --> C[Export]\n\x60\x60\x60",
+  Table: "| Name | Value |\n| --- | --- |\n| Item | 1 |",
 };
 const actions = {
   bold: Bold,
@@ -52,11 +67,19 @@ const actions = {
   strike: Strikethrough,
   bullet: List,
   number: ListOrdered,
+  quote: Quote,
   code: Code,
   link: Link,
   image: Image,
 };
-const defaults = { font: "Inter", size: 12, margin: 14, paper: "A4" };
+const defaults = {
+  theme: "Editorial",
+  css: "",
+  font: "Serif",
+  size: 16,
+  margin: 14,
+  paper: "A4",
+};
 function Icon({ label, icon: Symbol, onClick, ...props }) {
   return (
     <button title={label} aria-label={label} onClick={onClick} {...props}>
@@ -71,7 +94,85 @@ function App({ initial }) {
   );
   const file = files.find((f) => f.id === id);
   const [status, report] = useState(initial.failed ? "Save failed" : "Saving…");
-  const [settings, set] = useState(defaults);
+  const settings = useMemo(
+    () => ({ ...defaults, ...file.settings }),
+    [file.settings],
+  );
+  const set = (settings) => update({ settings });
+  const [block, changeBlock] = useState("paragraph");
+  const [dark, toggle] = useState(() => {
+    try {
+      return localStorage.getItem("md-dark") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [styling, styles] = useState(false);
+  const [copied, copying] = useState(false);
+  const [filter, filterFiles] = useState("");
+  const paper = useRef(),
+    timer = useRef();
+  const html = useMemo(() => renderMarkdown(file.text), [file.text]);
+  const printMode =
+    !!settings.css.trim() || /class="(?:katex|mermaid)/.test(html);
+  const words = useMemo(
+    () => html.replace(/<[^>]*>/g, " ").match(/\S+/g)?.length || 0,
+    [html],
+  );
+  function duplicate(f) {
+    add(f.name, f.text, f.settings);
+  }
+  function editStyles(value) {
+    expand(false);
+    preview(false);
+    styles(value);
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(file.text);
+      copying(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => copying(false), 1700);
+    } catch {
+      alert("Clipboard unavailable. Select the Markdown and copy it manually.");
+    }
+  }
+  useEffect(() => {
+    try {
+      localStorage.setItem("md-dark", String(dark));
+    } catch {}
+  }, [dark]);
+  useEffect(() => {
+    if (modal !== "Files") filterFiles("");
+    function keys(e) {
+      if (modal || e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        if (expanded) expand(false);
+        else if (styling) styles(false);
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "o") {
+        e.preventDefault();
+        show("Files");
+      }
+      if (key === "s") {
+        e.preventDefault();
+        if (file.text.trim() && !busy) exportPDF();
+      }
+      if (key === "/") {
+        e.preventDefault();
+        show("Keyboard shortcuts");
+      }
+      if (key === "f" && !styling && !expanded && !mobile) {
+        e.preventDefault();
+        editor.current.format("find");
+      }
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  });
   const [zoom, scale] = useState(100);
   const [expanded, expand] = useState(false);
   const [mobile, preview] = useState(false);
@@ -82,7 +183,6 @@ function App({ initial }) {
     picker = useRef(),
     imagePicker = useRef(),
     scroll = useRef();
-  const html = useMemo(() => md.render(file.text), [file.text]);
   useLayoutEffect(() => {
     let live = true;
     report("Saving…");
@@ -106,15 +206,18 @@ function App({ initial }) {
   }
   function open(next) {
     select(next.id);
+    styles(false);
+    copying(false);
+    changeBlock("paragraph");
     show("");
     expand(false);
     preview(false);
   }
-  function add(name, text) {
+  function add(name, text, settings) {
     let unique = name;
     for (let i = 2; files.some((f) => f.name === unique); i++)
       unique = name.replace(/(\.[^.]+)?$/, " (" + i + ")$1");
-    const next = createFile(unique, text);
+    const next = { ...createFile(unique, text), settings };
     setFiles((old) => [next, ...old]);
     open(next);
   }
@@ -139,6 +242,14 @@ function App({ initial }) {
   async function exportPDF() {
     working(true);
     try {
+      if (printMode) {
+        if (matchMedia("(max-width:960px)").matches) {
+          preview(true);
+          await new Promise(requestAnimationFrame);
+        }
+        await paper.current.print();
+        return;
+      }
       const { downloadPdf } = await import("./pdf.js");
       await downloadPdf(html, file.name, settings);
     } catch (e) {
@@ -163,7 +274,7 @@ function App({ initial }) {
   }
   return (
     <div
-      className="app"
+      className={dark ? "app dark" : "app"}
       onDragOver={(e) => e.preventDefault()}
       onDropCapture={(e) => {
         if (!e.dataTransfer.files.length) return;
@@ -194,7 +305,7 @@ function App({ initial }) {
       />
       <header>
         <span className="brand">
-          <File fill="white" />
+          <Feather />
         </span>
         <strong>Markdown to PDF</strong>
         <i />
@@ -211,21 +322,34 @@ function App({ initial }) {
         </span>
         <i />
         <Icon
+          label={dark ? "Light mode" : "Dark mode"}
+          icon={dark ? Sun : Moon}
+          onClick={() => toggle(!dark)}
+        />
+        <Icon
           label="PDF settings"
-          icon={Settings}
+          icon={SlidersHorizontal}
           onClick={() => show("PDF settings")}
         />
         <button
           className="primary"
+          title={
+            printMode
+              ? "Choose Save as PDF in the print dialog"
+              : "Download PDF"
+          }
           disabled={busy || !file.text.trim()}
           onClick={exportPDF}
         >
-          <Download />
+          {printMode ? <Printer /> : <Download />}
           {busy ? (
             "Preparing…"
           ) : (
             <span>
-              <span className="long">Download </span>PDF
+              <span className="long">
+                {printMode ? "Print / Save " : "Download "}
+              </span>
+              PDF
             </span>
           )}
         </button>
@@ -237,24 +361,188 @@ function App({ initial }) {
             className={mobile === !!i ? "active" : ""}
             onClick={() => preview(!!i)}
           >
-            {label}
+            {i === 0 && styling ? "Styles" : label}
           </button>
         ))}
         <small>{status}</small>
       </nav>
       <main className={(expanded ? "wide " : "") + (mobile ? "mobile" : "")}>
         <section className="editor">
-          <div className="bar">
-            <button
-              className="name"
-              title="Rename file"
-              onClick={() => show("Rename file")}
-            >
-              <File />
-              <span>{file.name}</span>
-              <Pencil size={16} />
-            </button>
+          {styling && (
+            <div className="stylePanel">
+              <div className="bar">
+                <Palette />
+                <b>Document styles</b>
+                <button className="done" onClick={() => editStyles(false)}>
+                  Done <Check />
+                </button>
+              </div>
+              <div className="custom">
+                <div className="sectionTitle">Theme</div>
+                <div className="themes">
+                  {Object.entries(themes).map(([name, t]) => (
+                    <button
+                      key={name}
+                      aria-pressed={settings.theme === name}
+                      onClick={() =>
+                        set({ ...settings, theme: name, font: t.font })
+                      }
+                    >
+                      <strong
+                        style={{
+                          color: t.accent,
+                          fontFamily: {
+                            Inter: "Inter",
+                            Serif: "Source Serif 4",
+                            Mono: "Roboto Mono",
+                          }[t.font],
+                        }}
+                      >
+                        Aa
+                      </strong>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <div className="row">
+                  <b>Custom CSS</b>
+                  <button
+                    onClick={() =>
+                      set({
+                        ...settings,
+                        css:
+                          settings.css +
+                          "\nh1 { color: #934435; }\nblockquote { border-left: 4px solid #934435; background: #fff3ea; }\n",
+                      })
+                    }
+                  >
+                    Insert example
+                  </button>
+                  <button
+                    disabled={!settings.css}
+                    onClick={() => {
+                      if (confirm("Clear custom CSS for this file?"))
+                        set({ ...settings, css: "" });
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+                <textarea
+                  aria-label="Custom CSS"
+                  spellCheck={false}
+                  placeholder={
+                    "h1 { color: #934435; }\np { line-height: 1.7; }"
+                  }
+                  value={settings.css}
+                  onChange={(e) => set({ ...settings, css: e.target.value })}
+                />
+                <p>
+                  Styles apply to this file and save automatically. Use{" "}
+                  <code>article</code> for the whole document. External
+                  resources are blocked.
+                </p>
+                <p>
+                  With custom CSS, choose <b>Save as PDF</b> in the print
+                  dialog. Enable background graphics for colored fills.
+                </p>
+                <div className="row">
+                  <button
+                    onClick={() => document.getElementById("css-file").click()}
+                  >
+                    <Upload />
+                    Import CSS
+                  </button>
+                  <input
+                    type="file"
+                    hidden
+                    id="css-file"
+                    accept=".css"
+                    onChange={async (e) => {
+                      const input = e.target.files[0];
+                      e.target.value = "";
+                      if (
+                        input &&
+                        (!settings.css || confirm("Replace this file’s CSS?"))
+                      )
+                        set({ ...settings, css: await input.text() });
+                    }}
+                  />
+                  {settings.css && (
+                    <a
+                      href={
+                        "data:text/css;charset=utf-8," +
+                        encodeURIComponent(settings.css)
+                      }
+                      download={file.name + ".css"}
+                    >
+                      Download CSS
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="source" hidden={styling}>
+            <div className="bar">
+              <button
+                className="name"
+                title="Rename file"
+                onClick={() => show("Rename file")}
+              >
+                <File />
+                <span>{file.name}</span>
+                <Pencil size={14} />
+              </button>
+              {[
+                [Undo2, "Undo"],
+                [Redo2, "Redo"],
+                [Search, "Find"],
+              ].map(([icon, label]) => (
+                <Icon
+                  label={label}
+                  key={label}
+                  icon={icon}
+                  onClick={() => editor.current.format(label.toLowerCase())}
+                />
+              ))}
+              <Icon
+                label={copied ? "Copied" : "Copy Markdown"}
+                icon={copied ? Check : Copy}
+                onClick={copy}
+              />
+            </div>
             <div className="tools">
+              <div className="insert">
+                <Plus />
+                <select
+                  aria-label="Insert block"
+                  value=""
+                  title="Insert block"
+                  onChange={(e) =>
+                    editor.current.format("insert", examples[e.target.value])
+                  }
+                >
+                  <option value="" disabled>
+                    Insert block
+                  </option>
+                  {Object.keys(examples).map((label) => (
+                    <option key={label}>{label}</option>
+                  ))}
+                </select>
+              </div>
+              <select
+                aria-label="Block type"
+                value={block}
+                onChange={(e) => editor.current.format(e.target.value)}
+              >
+                <option value="paragraph">Paragraph</option>
+                {[1, 2, 3].map((i) => (
+                  <option key={i} value={"h" + i}>
+                    Heading {i}
+                  </option>
+                ))}
+              </select>
               {Object.entries(actions).map(([a, icon]) => (
                 <React.Fragment key={a}>
                   {(a === "bold" || a === "bullet") && <i />}
@@ -270,14 +558,15 @@ function App({ initial }) {
                 </React.Fragment>
               ))}
             </div>
-          </div>
-          <div className="editing">
-            <Editor
-              key={id}
-              ref={editor}
-              value={file.text}
-              onChange={(text) => update({ text })}
-            />
+            <div className="editing">
+              <Editor
+                key={id}
+                ref={editor}
+                onBlockChange={changeBlock}
+                value={file.text}
+                onChange={(text) => update({ text })}
+              />
+            </div>
           </div>
         </section>
         <section className="preview">
@@ -286,32 +575,43 @@ function App({ initial }) {
               <Eye />
               Preview
             </span>
+            <button
+              className={"styler " + (styling ? "active" : "")}
+              aria-label="Styles"
+              title="Themes and custom CSS"
+              onClick={() => editStyles(!styling)}
+            >
+              <Palette />
+              <span>{settings.css.trim() ? "Custom" : settings.theme}</span>
+            </button>
             <select
               aria-label="Typeface"
               value={settings.font}
               onChange={(e) => set({ ...settings, font: e.target.value })}
             >
-              {["Inter", "Serif", "Mono"].map((f) => (
-                <option key={f}>{f}</option>
+              {Object.entries(fontNames).map(([f, name]) => (
+                <option key={f} value={f}>
+                  {name}
+                </option>
               ))}
             </select>
-            <i />
-            <Icon
-              label="Zoom out"
-              icon={Minus}
-              disabled={zoom <= 50}
-              onClick={() => scale(zoom - 10)}
-            />
-            <button onClick={() => scale(100)} title="Reset zoom">
-              {zoom}%
-            </button>
-            <Icon
-              label="Zoom in"
-              icon={Plus}
-              disabled={zoom >= 200}
-              onClick={() => scale(zoom + 10)}
-            />
-            <i />
+            <div className="zoom">
+              <Icon
+                label="Zoom out"
+                icon={Minus}
+                disabled={zoom <= 50}
+                onClick={() => scale(zoom - 10)}
+              />
+              <button onClick={() => scale(100)} title="Reset zoom">
+                {zoom}%
+              </button>
+              <Icon
+                label="Zoom in"
+                icon={Plus}
+                disabled={zoom >= 200}
+                onClick={() => scale(zoom + 10)}
+              />
+            </div>
             <Icon
               className="expand"
               label={expanded ? "Exit full preview" : "Expand preview"}
@@ -320,38 +620,53 @@ function App({ initial }) {
             />
           </div>
           <div className="scroll" ref={scroll}>
-            <article
-              style={{
-                "--page": settings.paper === "A4" ? "210" : "216",
-                "--zoom": zoom / 100,
-                "--margin": settings.margin,
-                "--pt": settings.size,
-                fontFamily: {
-                  Inter: "Inter",
-                  Serif: "Source Serif 4",
-                  Mono: "Roboto Mono",
-                }[settings.font],
-                aspectRatio: settings.paper === "A4" ? "210/297" : "216/279",
-              }}
-              dangerouslySetInnerHTML={{ __html: html }}
+            <Paper
+              ref={paper}
+              onTask={(line) => update({ text: toggleTask(file.text, line) })}
+              html={html}
+              name={file.name}
+              settings={settings}
+              zoom={zoom}
             />
           </div>
         </section>
       </main>
       <footer>
-        Words: {file.text.match(/\S+/g)?.length || 0}
-        <i />
-        Characters: {file.text.length}
-        <span title="Files are stored in this browser">
+        {words} words <i /> {file.text.length} characters <i />{" "}
+        {Math.ceil(words / 220)} min read
+        <span>
           <LockKeyhole />
           Private by default
         </span>
+        <i />
+        <button
+          aria-label="Keyboard shortcuts"
+          onClick={() => show("Keyboard shortcuts")}
+        >
+          <Keyboard /> <span>Keyboard shortcuts</span>
+        </button>
       </footer>
       <dialog ref={dialog} onCancel={() => show("")}>
         <div className="row">
           <b>{modal}</b>
           <Icon label="Close" icon={X} onClick={() => show("")} />
         </div>
+        {modal === "Keyboard shortcuts" &&
+          Object.entries({
+            Files: "O",
+            "Export PDF": "S",
+            "Find and replace": "F",
+            Bold: "B",
+            Italic: "I",
+            Link: "K",
+            Undo: "Z",
+            Shortcuts: "/",
+          }).map(([name, key]) => (
+            <div className="row" key={key}>
+              {name}
+              <kbd>Ctrl / ⌘ + {key}</kbd>
+            </div>
+          ))}
         {modal === "Files" && (
           <>
             <div className="row">
@@ -364,22 +679,38 @@ function App({ initial }) {
                 Open file
               </button>
             </div>
-            {files.map((f) => (
-              <div
-                key={f.id}
-                className={"row " + (id === f.id ? "active" : "")}
-              >
-                <button className="name" onClick={() => open(f)}>
-                  <File />
-                  <span>{f.name}</span>
-                </button>
-                <Icon
-                  label={"Delete " + f.name}
-                  icon={Trash2}
-                  onClick={() => erase(f)}
-                />
-              </div>
-            ))}
+            <input
+              type="search"
+              aria-label="Search files"
+              placeholder="Search files…"
+              value={filter}
+              onChange={(e) => filterFiles(e.target.value)}
+            />
+            {files
+              .filter((f) =>
+                f.name.toLowerCase().includes(filter.toLowerCase()),
+              )
+              .map((f) => (
+                <div
+                  key={f.id}
+                  className={"row " + (id === f.id ? "active" : "")}
+                >
+                  <button className="name" onClick={() => open(f)}>
+                    <File />
+                    <span>{f.name}</span>
+                  </button>
+                  <Icon
+                    label={"Duplicate " + f.name}
+                    icon={Files}
+                    onClick={() => duplicate(f)}
+                  />
+                  <Icon
+                    label={"Delete " + f.name}
+                    icon={Trash2}
+                    onClick={() => erase(f)}
+                  />
+                </div>
+              ))}
             <a
               download={file.name}
               href={
@@ -419,9 +750,18 @@ function App({ initial }) {
         )}
         {modal === "PDF settings" && (
           <>
+            <button
+              onClick={() => {
+                show("");
+                editStyles(true);
+              }}
+            >
+              <Palette />
+              Themes & custom CSS
+            </button>
             {Object.entries({
               paper: ["Paper size", "A4", "Letter"],
-              size: ["Font size (pt)", 10, 11, 12, 13, 14, 16],
+              size: ["Font size (pt)", 10, 11, 12, 13, 14, 16, 18],
               margin: ["Margins (mm)", 10, 14, 18, 20, 25],
             }).map(([key, [label, ...values]]) => (
               <label key={key}>
@@ -445,7 +785,18 @@ function App({ initial }) {
               </label>
             ))}
             <div className="row">
-              <button onClick={() => set(defaults)}>Reset defaults</button>
+              <button
+                onClick={() =>
+                  set({
+                    ...settings,
+                    paper: defaults.paper,
+                    size: defaults.size,
+                    margin: defaults.margin,
+                  })
+                }
+              >
+                Reset page settings
+              </button>
               <button className="primary" onClick={() => show("")}>
                 Done
               </button>

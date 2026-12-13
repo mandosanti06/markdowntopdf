@@ -19,7 +19,7 @@ try {
   });
   await page.goto(process.env.SITE || "http://localhost:4173/");
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await page.locator("article h1").waitFor();
+  await page.frameLocator("iframe").locator("article h1").waitFor();
   await page.evaluate(() => document.fonts.ready);
   if (process.env.SCREEN) await page.screenshot({ path: process.env.SCREEN });
   const [pdf] = await Promise.all([
@@ -36,26 +36,97 @@ try {
   await button("New file").click();
   await page.locator(".cm-content").click();
   await page.keyboard.insertText("# Local persistence\n\n**Saved content**");
-  await page.locator("article strong").waitFor();
+  await page.frameLocator("iframe").locator("article strong").waitFor();
   await page.locator(".saved").waitFor();
   await page.reload();
-  await page.locator("article strong").waitFor();
+  await page.frameLocator("iframe").locator("article strong").waitFor();
   assert.equal(
-    await page.locator("article h1").innerText(),
+    await page.frameLocator("iframe").locator("article h1").innerText(),
     "Local persistence",
   );
+  const frame = page.frameLocator("iframe");
+  await button("Styles").click();
+  await page.getByRole("button", { name: /Journal/ }).click();
+  const title = frame.locator("h1");
+  assert.equal(
+    await title.evaluate((el) => getComputedStyle(el).textAlign),
+    "center",
+  );
+  const css = "h1 { color: rgb(172, 24, 95) } body { background: papayawhip }";
+  await page.getByLabel("Custom CSS", { exact: true }).fill(css);
+  await page.locator(".saved").waitFor();
+  await page.reload();
+  await title.waitFor();
+  assert.equal(
+    await title.evaluate((el) => getComputedStyle(el).color),
+    "rgb(172, 24, 95)",
+  );
+  assert.notEqual(
+    await page
+      .locator("body")
+      .evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(255, 239, 213)",
+  );
+  await page.evaluate(() => {
+    const doc = document.querySelector("iframe").contentDocument;
+    doc.defaultView.addEventListener(
+      "beforeprint",
+      () => doc.querySelector("h1").setAttribute("data-printed", "true"),
+      { once: true },
+    );
+  });
+  await button("Print / Save PDF").click();
+  await frame.locator("[data-printed]").waitFor();
+  await button("Dark mode").click();
+  await button("Styles").click();
+  if (process.env.SCREEN)
+    await page.screenshot({ path: process.env.SCREEN + ".styles.png" });
+  await button("Done").click();
+  await button("Files").click();
+  await page.getByRole("button", { name: "Duplicate untitled.md" }).click();
+  await page.getByText("untitled (2).md", { exact: true }).waitFor();
+  await button("Find").click();
+  await page.locator(".cm-search").waitFor();
+  await page.keyboard.press("Escape");
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 820 });
     await button("Preview").click();
-    assert(await page.locator("article").isVisible());
+    await page.frameLocator("iframe").locator("article").waitFor();
     assert(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
     await button("Editor").click();
+    if (process.env.SCREEN)
+      await page.screenshot({ path: process.env.SCREEN + width + ".png" });
   }
-  console.log("PDF, editing, persistence, mobile preview passed");
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await button("Files").click();
+  await button("New file").click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.insertText(
+    "# Notes\n\nInline $x^2$\n\n- [ ] Parent\n  - [x] Nested task\n\n\x60\x60\x60js\nconst a = 1;\n\x60\x60\x60\n",
+  );
+  for (const name of ["LaTeX equation", "Mermaid diagram"])
+    await page.getByLabel("Insert block").selectOption({ label: name });
+  await frame.locator(".katex-display").waitFor();
+  await frame.locator("img.diagram").waitFor();
+  await frame.locator("li li input").uncheck();
+  await page.locator(".saved").waitFor();
+  await page.reload();
+  await frame.locator("img.diagram").waitFor();
+  assert.equal(await frame.locator("li li input").isChecked(), false);
+  assert.equal(await frame.locator(".katex").count(), 2);
+  assert.equal(await frame.locator(".hljs-keyword").innerText(), "const");
+  assert(
+    await frame.locator("img.diagram").evaluate((el) => el.naturalWidth > 0),
+  );
+  if (process.env.SCREEN)
+    await page.screenshot({ path: process.env.SCREEN + ".math.png" });
+  console.log(
+    "PDF, CSS print, editing, persistence, mobile, math, diagram, checklist and code passed",
+  );
 } finally {
   await browser.close();
 }

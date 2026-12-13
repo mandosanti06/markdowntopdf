@@ -1,17 +1,6 @@
+import { themes, headingScale } from "./themes";
 import pdfMake from "pdfmake/build/pdfmake";
-import inter from "@fontsource/inter/files/inter-latin-400-normal.woff?url";
-import interBold from "@fontsource/inter/files/inter-latin-700-normal.woff?url";
-import interItalic from "@fontsource/inter/files/inter-latin-400-italic.woff?url";
-import interBoldItalic from "@fontsource/inter/files/inter-latin-700-italic.woff?url";
-import serif from "@fontsource/source-serif-4/files/source-serif-4-latin-400-normal.woff?url";
-import serifBold from "@fontsource/source-serif-4/files/source-serif-4-latin-700-normal.woff?url";
-import serifItalic from "@fontsource/source-serif-4/files/source-serif-4-latin-400-italic.woff?url";
-import serifBoldItalic from "@fontsource/source-serif-4/files/source-serif-4-latin-700-italic.woff?url";
-import mono from "@fontsource/roboto-mono/files/roboto-mono-latin-400-normal.woff?url";
-import monoBold from "@fontsource/roboto-mono/files/roboto-mono-latin-700-normal.woff?url";
-import monoItalic from "@fontsource/roboto-mono/files/roboto-mono-latin-400-italic.woff?url";
-import monoBoldItalic from "@fontsource/roboto-mono/files/roboto-mono-latin-700-italic.woff?url";
-
+import { fontFiles } from "./fonts";
 function family(...urls) {
   const [normal, bold, italics, bolditalics] = urls.map(
     (url) => new URL(url, location.href).href,
@@ -21,47 +10,55 @@ function family(...urls) {
 
 pdfMake.setUrlAccessPolicy((url) => new URL(url).origin === location.origin);
 pdfMake.setUrlResourceCaching(true);
-pdfMake.setFonts({
-  Inter: family(inter, interBold, interItalic, interBoldItalic),
-  Serif: family(serif, serifBold, serifItalic, serifBoldItalic),
-  Mono: family(mono, monoBold, monoItalic, monoBoldItalic),
-});
-
-const blue = "#075cff";
-const grid = {
-  hLineColor: () => "#bcc6d6",
-  vLineColor: () => "#bcc6d6",
-  hLineWidth: () => 0.7,
-  vLineWidth: () => 0.7,
-  paddingLeft: () => 10,
-  paddingRight: () => 10,
-  paddingTop: () => 5,
-  paddingBottom: () => 5,
-};
-
-function panel(stack, quote = false) {
-  return {
-    table: {
-      widths: ["*"],
-      body: [[{ stack, fillColor: quote ? "#e8f2ff" : "#eff3f8" }]],
-    },
-    layout: {
-      ...grid,
-      hLineWidth: () => 0,
-      vLineWidth: (i) => (quote && i === 0 ? 4 : 0),
-      vLineColor: () => blue,
-      paddingTop: () => 9,
-      paddingBottom: () => 9,
-    },
-    margin: [0, 6, 0, 10],
-  };
-}
-
+pdfMake.setFonts(
+  Object.fromEntries(
+    Object.entries(fontFiles).map(([name, urls]) => [name, family(...urls)]),
+  ),
+);
 export async function downloadPdf(
   html,
   filename,
-  { font, size, margin, paper },
+  { font, size, margin, paper, theme },
 ) {
+  const style = themes[theme] ?? themes.Editorial;
+  const scale = headingScale(style, font);
+  const grid = {
+    hLineColor: () => style.border,
+    vLineColor: () => style.border,
+    hLineWidth: () => 0.7,
+    vLineWidth: () => (style.horizontalOnly ? 0 : 0.7),
+    paddingLeft: () => 10,
+    paddingRight: () => 10,
+    paddingTop: () => 5,
+    paddingBottom: () => 5,
+  };
+
+  function panel(stack, quote = false) {
+    return {
+      table: {
+        widths: ["*"],
+        body: [
+          [
+            {
+              stack,
+              fillColor: quote ? style.quote : style.code,
+              italics: quote && style.italicQuote,
+            },
+          ],
+        ],
+      },
+      layout: {
+        ...grid,
+        hLineWidth: () => 0,
+        vLineWidth: (i) => (quote && i === 0 ? 4 : 0),
+        vLineColor: () => style.stripe,
+        paddingTop: () => 9,
+        paddingBottom: () => 9,
+      },
+      margin: [0, 6, 0, 10],
+    };
+  }
+
   const inset = (margin * 72) / 25.4;
   const width = (paper === "Letter" ? 612 : 595.28) - 2 * inset;
   const rule = (color) => ({
@@ -90,33 +87,50 @@ export async function downloadPdf(
         ];
       return [{ ...attrs, text }];
     }
-    const style = { ...attrs };
+    const run = { ...attrs };
     switch (node.tagName) {
       case "SPAN":
-        if (node.classList.contains("hljs-keyword")) style.color = blue;
-        if (node.classList.contains("hljs-string")) style.color = "#c32c24";
-        if (node.classList.contains("hljs-comment")) style.color = "#64748b";
+        if (node.classList.contains("hljs-keyword"))
+          Object.assign(run, { color: style.accent, bold: true });
+        if (node.classList.contains("hljs-string")) run.color = "#a5312a";
+        if (node.classList.contains("hljs-comment")) run.color = "#64748b";
         break;
       case "STRONG":
-        style.bold = true;
+        run.bold = true;
         break;
       case "EM":
-        style.italics = true;
+        run.italics = true;
         break;
       case "S":
-        style.decoration = "lineThrough";
+        run.decoration = "lineThrough";
         break;
       case "BR":
         return [{ text: "\n" }];
+      case "INPUT":
+        if (node.type !== "checkbox") return [];
+        return [
+          {
+            ...run,
+            text: node.checked ? "[x]" : "[ ]",
+            font: "Mono",
+            color: node.checked ? style.accent : "#63706c",
+            noWrap: true,
+          },
+        ];
       case "CODE":
-        if (!style.preserveLeadingSpaces)
-          Object.assign(style, { font: "Mono", background: "#eff3f8" });
+        if (!run.preserveLeadingSpaces)
+          Object.assign(run, {
+            font: "Mono",
+            background: style.code,
+            fontSize: size * 0.88,
+            wordBreak: "break-all",
+          });
         break;
       case "A": {
         const href = node.getAttribute("href");
         if (/^(https?:|mailto:)/i.test(href))
-          Object.assign(style, {
-            color: blue,
+          Object.assign(run, {
+            color: style.accent,
             decoration: "underline",
             link: href,
           });
@@ -129,10 +143,10 @@ export async function downloadPdf(
         return [{ text: node.alt || "[image]", italics: true }];
       }
     }
-    return Array.from(node.childNodes).flatMap((child) => inline(child, style));
+    return Array.from(node.childNodes).flatMap((child) => inline(child, run));
   }
 
-  function blocks(parent) {
+  function blocks(parent, depth = 0) {
     const result = [];
     let runs = [];
     function flush() {
@@ -158,35 +172,78 @@ export async function downloadPdf(
         flush();
       if (/^H[1-6]$/.test(tag)) {
         const level = Number(tag[1]);
-        result.push({
+        const title = level === 1;
+        const heading = {
           text: inline(el),
-          fontSize: size * [0, 2.1, 1.65, 1.35, 1.2, 1.1, 1][level],
+          fontSize: size * scale[level - 1],
+          lineHeight: 0.98,
           bold: true,
-          color: level === 1 ? "#111111" : blue,
-          margin: [0, result.length ? 8 : 0, 0, 6],
-        });
-        if (level === 1 && parent === template.content) result.push(rule(blue));
+          color: title ? style.title : style.accent,
+          ...(title &&
+            style.centered && { alignment: "center", italics: true }),
+        };
+        const margin = [0, result.length ? 8 : 0, 0, 6];
+        if (title && style.banner) {
+          result.push({
+            table: {
+              widths: ["*"],
+              body: [
+                [
+                  {
+                    ...heading,
+                    fillColor: style.banner,
+                    margin: [12, 9, 12, 9],
+                  },
+                ],
+              ],
+            },
+            layout: "noBorders",
+            margin,
+          });
+        } else result.push({ ...heading, margin });
+        if (title && style.rule && parent === template.content)
+          result.push(rule(style.rule));
       } else if (tag === "UL" || tag === "OL") {
-        const items = Array.from(el.children, (li) => ({ stack: blocks(li) }));
+        const items = Array.from(el.children, (li) => {
+          const item = { stack: blocks(li, depth + 1) };
+          // A loose task item wraps its checkbox in a paragraph. Descendant
+          // checkboxes must not remove an ancestor's own bullet.
+          if (
+            tag === "UL" &&
+            li.querySelector(
+              ':scope > input[type="checkbox"], :scope > p:first-child > input[type="checkbox"]',
+            )
+          )
+            item.listType = "none";
+          return item;
+        });
         result.push({
-          [tag.toLowerCase()]: items,
-          start: el.start || 1,
-          margin: [0, 0, 0, 7],
+          ...(tag === "OL"
+            ? { ol: items, start: el.start }
+            : { ul: items, type: ["disc", "circle", "square"][depth % 3] }),
+          margin: [0, 0, 0, depth ? 0 : 7],
         });
       } else if (tag === "BLOCKQUOTE") {
-        result.push(panel(blocks(el), true));
+        result.push(panel(blocks(el, depth), true));
       } else if (tag === "PRE") {
-        const code = inline(el, { preserveLeadingSpaces: true });
+        // Long unbroken tokens otherwise inflate the table cell's minimum
+        // width and run past the edge of the PDF, especially inside lists.
+        const code = inline(el, {
+          preserveLeadingSpaces: true,
+          wordBreak: "break-all",
+        });
         if (code.length) code.at(-1).text = code.at(-1).text.replace(/\n$/, "");
         result.push(
-          panel([{ text: code, font: "Mono", fontSize: size * 0.92 }]),
+          panel([
+            { text: code, font: "Mono", fontSize: size * 0.88, italics: false },
+          ]),
         );
       } else if (tag === "TABLE") {
         const body = Array.from(el.rows, (row) =>
           Array.from(row.cells, (cell) => ({
             text: inline(cell),
             bold: cell.tagName === "TH",
-            fillColor: cell.tagName === "TH" ? "#e9eef6" : undefined,
+            fillColor: cell.tagName === "TH" ? style.table : undefined,
             alignment: cell.style.textAlign || "left",
           })),
         );
@@ -200,7 +257,7 @@ export async function downloadPdf(
           margin: [0, 0, 0, 10],
         });
       } else if (tag === "HR") {
-        result.push(rule("#bcc6d6"));
+        result.push(rule(style.border));
       } else {
         for (const run of inline(el)) {
           if (run.image) {
@@ -212,6 +269,8 @@ export async function downloadPdf(
       }
     }
     flush();
+    if (parent.tagName === "BLOCKQUOTE" && result.at(-1)?.margin)
+      result.at(-1).margin[3] = 0;
     return result;
   }
 
@@ -219,7 +278,7 @@ export async function downloadPdf(
     pageSize: paper.toUpperCase(),
     pageMargins: inset,
     info: { title: filename },
-    defaultStyle: { font, fontSize: size, lineHeight: 1.16, color: "#14171d" },
+    defaultStyle: { font, fontSize: size, lineHeight: 1.16, color: "#191d20" },
     content: blocks(template.content),
   };
   await pdfMake
