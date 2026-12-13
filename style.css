@@ -484,3 +484,15 @@ input:not([hidden]) {
     display: none;
   }
 }
+@media (min-width: 1400px) {
+  header { height: 76px; font-size: 18px; gap: 18px; }
+  header strong { font-size: 28px; }
+  .brand { width: 44px; height: 44px; }
+  .status, .bar, .title { font-size: 17px; }
+  .bar { height: 57px; }
+  .bar button { padding: 9px; }
+  .bar svg[width="24"] { width: 21px; height: 21px; }
+  .bar select { font-size: 16px; min-width: 104px; }
+  footer { height: 55px; font-size: 16px; }
+  article { font-size: calc(var(--width) * var(--pt) * .35278 / var(--page) * 1.34); }
+}

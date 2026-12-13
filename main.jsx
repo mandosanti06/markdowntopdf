@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import {
   File,
@@ -83,7 +83,7 @@ function App({ initial }) {
     imagePicker = useRef(),
     scroll = useRef();
   const html = useMemo(() => md.render(file.text), [file.text]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let live = true;
     report("Saving…");
     save(file).then(

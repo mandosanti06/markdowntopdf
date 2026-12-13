@@ -47,6 +47,11 @@ const theme = EditorView.theme({
     borderRadius: "4px",
     padding: "1px 5px",
   },
+  "@media (min-width: 1400px)": {
+    ".cm-scroller": {fontSize: "17.5px"},
+    ".cm-gutters": {fontSize:"16px",lineHeight:"28.875px"},
+    ".cm-lineNumbers .cm-gutterElement": { minWidth: "62px" },
+  },
   "@media (max-width: 640px)": {
     ".cm-lineNumbers .cm-gutterElement": { minWidth: "34px", padding: "0 6px" },
     ".cm-line": { padding: "0 10px" },
