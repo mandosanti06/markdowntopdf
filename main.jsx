@@ -47,7 +47,14 @@ import {
 import { renderMarkdown, toggleTask } from "./renderMarkdown";
 import { fontNames } from "./fonts";
 import Editor from "./Editor";
-import { save, remove, createFile, loadFiles } from "./storage";
+import {
+  save,
+  remove,
+  createFile,
+  loadFiles,
+  readFile,
+  rememberSelection,
+} from "./storage";
 import "./style.css";
 import Paper from "./Paper";
 import { themes } from "./themes";
@@ -93,7 +100,8 @@ function App({ initial }) {
     initial.files.find((f) => f.id === initial.active)?.id || files[0].id,
   );
   const file = files.find((f) => f.id === id);
-  const [status, report] = useState(initial.failed ? "Save failed" : "Saving…");
+  const status = file.saveStatus ?? "Saved locally";
+  const writes = useRef(new Set());
   const settings = useMemo(
     () => ({ ...defaults, ...file.settings }),
     [file.settings],
@@ -112,13 +120,9 @@ function App({ initial }) {
   const [filter, filterFiles] = useState("");
   const paper = useRef(),
     timer = useRef();
-  const html = useMemo(() => renderMarkdown(file.text), [file.text]);
+  const { html, words } = useMemo(() => renderMarkdown(file.text), [file.text]);
   const printMode =
     !!settings.css.trim() || /class="(?:katex|mermaid)/.test(html);
-  const words = useMemo(
-    () => html.replace(/<[^>]*>/g, " ").match(/\S+/g)?.length || 0,
-    [html],
-  );
   function duplicate(f) {
     add(f.name, f.text, f.settings);
   }
@@ -183,17 +187,53 @@ function App({ initial }) {
     picker = useRef(),
     imagePicker = useRef(),
     scroll = useRef();
+  useLayoutEffect(() => rememberSelection(id), [id]);
   useLayoutEffect(() => {
-    let live = true;
-    report("Saving…");
-    save(file).then(
-      () => live && report("Saved locally"),
-      () => live && report("Save failed"),
-    );
-    return () => {
-      live = false;
-    };
-  }, [file]);
+    // Keep one write per document in flight. Later edits stay dirty until saved.
+    for (const draft of files) {
+      if (draft.saveStatus !== "Saving…" || writes.current.has(draft.id))
+        continue;
+      writes.current.add(draft.id);
+      save(draft).then(
+        ({ stored, current }) => {
+          writes.current.delete(draft.id);
+          const recovered = stored.id !== draft.id;
+          setFiles((old) =>
+            old.flatMap((f) => {
+              if (f.id !== draft.id) return f;
+              // Edits made while saving must build on the just-committed revision.
+              const next =
+                f === draft
+                  ? stored
+                  : {
+                      ...f,
+                      id: stored.id,
+                      name: recovered ? stored.name : f.name,
+                      revision: stored.revision,
+                    };
+              return recovered && current ? [next, current] : next;
+            }),
+          );
+          if (recovered) {
+            select((active) => (active === draft.id ? stored.id : active));
+            alert(
+              "This file changed or was deleted in another tab. Your edits were saved as " +
+                stored.name +
+                ".",
+            );
+          }
+        },
+        () => {
+          writes.current.delete(draft.id);
+          setFiles((old) =>
+            old.map((f) =>
+              f === draft ? { ...f, saveStatus: "Save failed" } : f,
+            ),
+          );
+        },
+      );
+    }
+  }, [files]);
   useEffect(() => {
     scroll.current.scrollTop = 0;
   }, [id]);
@@ -202,9 +242,27 @@ function App({ initial }) {
     else dialog.current.close();
   }, [modal]);
   function update(changes) {
-    setFiles((old) => old.map((f) => (f.id === id ? { ...f, ...changes } : f)));
+    setFiles((old) =>
+      old.map((f) => {
+        // CodeMirror also reports text loaded when reopening the current file.
+        if (f.id !== id || changes.text === f.text) return f;
+        return { ...f, ...changes, saveStatus: "Saving…" };
+      }),
+    );
   }
-  function open(next) {
+  async function open(next) {
+    if (!next.saveStatus) {
+      try {
+        const current = await readFile(next.id);
+        if (!current) return alert("This file was deleted in another tab.");
+        setFiles((old) => old.map((f) => (f === next ? current : f)));
+      } catch {
+        return alert("Could not open this file.");
+      }
+    }
+    activate(next);
+  }
+  function activate(next) {
     select(next.id);
     styles(false);
     copying(false);
@@ -217,9 +275,13 @@ function App({ initial }) {
     let unique = name;
     for (let i = 2; files.some((f) => f.name === unique); i++)
       unique = name.replace(/(\.[^.]+)?$/, " (" + i + ")$1");
-    const next = { ...createFile(unique, text), settings };
+    const next = {
+      ...createFile(unique, text),
+      settings,
+      saveStatus: "Saving…",
+    };
     setFiles((old) => [next, ...old]);
-    open(next);
+    activate(next);
   }
   async function importFile(input) {
     if (!input) return;
@@ -260,18 +322,38 @@ function App({ initial }) {
     }
   }
   async function erase(f) {
+    if (f.saveStatus === "Saving…")
+      return alert("Wait for this file to finish saving.");
     if (!confirm("Delete " + f.name + " from this browser?")) return;
     try {
-      await remove(f.id);
+      const next = await remove(f);
+      if (!next)
+        return alert(
+          "This file changed in another tab. Reopen it before deleting.",
+        );
+      setFiles((old) => {
+        const rest = old.filter((other) => other.id !== f.id);
+        if (!rest.some((other) => other.id === next.id)) return [next, ...rest];
+        return rest.map((other) =>
+          other.id === next.id &&
+          !other.saveStatus &&
+          other.revision < next.revision
+            ? next
+            : other,
+        );
+      });
+      if (id === f.id) activate(next);
     } catch {
       alert("Could not delete this file.");
-      return;
     }
-    const rest = files.filter((other) => other.id !== f.id);
-    if (!rest.length) rest.push(createFile("untitled.md"));
-    setFiles(rest);
-    if (id === f.id) open(rest[0]);
   }
+  const routineSave = status === "Saved locally" || status === "Saving…";
+  const saveLabel = (
+    <span>
+      {routineSave && status}
+      <span role="alert">{!routineSave && status}</span>
+    </span>
+  );
   return (
     <div
       className={dark ? "app dark" : "app"}
@@ -318,7 +400,7 @@ function App({ initial }) {
           className={"status " + (status === "Saved locally" ? "saved" : "")}
         >
           {status === "Saved locally" && <Check />}
-          {status}
+          {saveLabel}
         </span>
         <i />
         <Icon
@@ -358,13 +440,14 @@ function App({ initial }) {
         {["Editor", "Preview"].map((label, i) => (
           <button
             key={label}
+            aria-pressed={mobile === !!i}
             className={mobile === !!i ? "active" : ""}
             onClick={() => preview(!!i)}
           >
             {i === 0 && styling ? "Styles" : label}
           </button>
         ))}
-        <small>{status}</small>
+        <small>{saveLabel}</small>
       </nav>
       <main className={(expanded ? "wide " : "") + (mobile ? "mobile" : "")}>
         <section className="editor">
@@ -646,9 +729,13 @@ function App({ initial }) {
           <Keyboard /> <span>Keyboard shortcuts</span>
         </button>
       </footer>
-      <dialog ref={dialog} onCancel={() => show("")}>
+      <dialog
+        ref={dialog}
+        aria-labelledby="dialog-title"
+        onCancel={() => show("")}
+      >
         <div className="row">
-          <b>{modal}</b>
+          <b id="dialog-title">{modal}</b>
           <Icon label="Close" icon={X} onClick={() => show("")} />
         </div>
         {modal === "Keyboard shortcuts" &&

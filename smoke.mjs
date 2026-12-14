@@ -1,23 +1,45 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { preview } from "vite";
+import { testStorage } from "./storage.test.mjs";
+import { testEditor } from "./editor.test.mjs";
+import { testPdf } from "./pdf.test.mjs";
+
 const browser = await chromium.launch({
   executablePath: process.env.BROWSER_PATH,
 });
+const errors = [];
+browser.on("context", (context) => {
+  context.on("weberror", (event) => errors.push(event.error()));
+  context.on("console", (msg) => {
+    if (msg.type() !== "error") return;
+    // Chromium reports this for our intentionally script-free preview iframe.
+    if (
+      msg.text() ===
+      "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set."
+    )
+      return;
+    errors.push(new Error(msg.text()));
+  });
+  context.on("dialog", async (dialog) => {
+    if (dialog.page()?.listenerCount("dialog")) return;
+    errors.push(new Error("Unexpected dialog: " + dialog.message()));
+    await dialog.dismiss();
+  });
+});
+
+let server;
 try {
+  if (!process.env.SITE) {
+    server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  }
+  const site = process.env.SITE || server.resolvedUrls.local[0];
   const page = await browser.newPage({
     viewport: { width: 1487, height: 1058 },
   });
   page.setDefaultTimeout(12000);
-  page.on("pageerror", console.error);
-  page.on("console", (msg) => {
-    if (msg.type() === "error") console.error(msg.text());
-  });
-  page.on("dialog", async (dialog) => {
-    console.error(dialog.message());
-    await dialog.dismiss();
-  });
-  await page.goto(process.env.SITE || "http://localhost:4173/");
+  await page.goto(site);
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.frameLocator("iframe").locator("article h1").waitFor();
   await page.evaluate(() => document.fonts.ready);
@@ -124,9 +146,14 @@ try {
   );
   if (process.env.SCREEN)
     await page.screenshot({ path: process.env.SCREEN + ".math.png" });
+  await page.close();
+  await testStorage(browser, site);
+  await testEditor(browser, site);
+  await testPdf(browser, site);
+  if (errors.length) throw new AggregateError(errors, "Browser errors");
   console.log(
-    "PDF, CSS print, editing, persistence, mobile, math, diagram, checklist and code passed",
+    "Passed browser flows, multi-tab persistence, editing, accessibility and PDF content checks",
   );
 } finally {
-  await browser.close();
+  await Promise.all([browser.close(), server?.close()]);
 }

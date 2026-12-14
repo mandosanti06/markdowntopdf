@@ -57,8 +57,30 @@ md.renderer.rules.task_checkbox = (tokens, i) => {
   return `<input class="task-list-checkbox" type="checkbox" data-line="${line}" aria-label="Toggle task on line ${line + 1}"${checked ? " checked" : ""}> `;
 };
 
+// Count before rendering. KaTeX emits multiple representations of one
+// expression, and syntax highlighting can split a single word into spans.
+function countWords(tokens) {
+  let words = 0;
+  for (const token of tokens) {
+    if (token.type === "inline") words += countWords(token.children);
+    else if (
+      token.tag === "math" ||
+      (token.type === "fence" && token.info.trim().toLowerCase() === "math")
+    )
+      words++;
+    else if (token.type !== "image")
+      words += token.content.match(/\S+/g)?.length ?? 0;
+  }
+  return words;
+}
+
 export function renderMarkdown(text) {
-  return md.render(text);
+  const env = {};
+  const tokens = md.parse(text, env);
+  return {
+    words: countWords(tokens),
+    html: md.renderer.render(tokens, md.options, env),
+  };
 }
 
 export function toggleTask(text, line) {
@@ -67,9 +89,11 @@ export function toggleTask(text, line) {
   // Keep original line endings intact, including imported Windows documents.
   const parts = text.split(/(\r\n?|\n)/);
   if (index * 2 >= parts.length) return text;
+  // The parser already identified the item's first paragraph. Its bullet
+  // can be on a previous line, and later brackets can be literal text.
   parts[index * 2] = parts[index * 2].replace(
-    /((?:[-+*]|\d+[.)])[ \t]+\[)([ xX])(?=\](?:\s|$))/,
-    (_, prefix, mark) => prefix + (mark === " " ? "x" : " "),
+    /\[([ xX])\](?=\s|$)/,
+    (_, mark) => (mark === " " ? "[x]" : "[ ]"),
   );
   return parts.join("");
 }

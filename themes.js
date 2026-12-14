@@ -130,6 +130,7 @@ export function documentCSS({ theme, font, size, margin, paper }) {
     li + li { margin-top: .14em; }
     li ul,li ol { margin: .2em 0; }
     a { color: ${style.accent}; text-underline-offset: .13em; }
+    ${style.banner ? `h1 a { color: ${style.title}; } h1 code { color: ${style.accent}; }` : ""}
     img { max-width: 100%; height: auto; max-height: 480pt; object-fit: contain; }
     blockquote {
       border-left: 4pt solid ${style.stripe}; background: ${style.quote};

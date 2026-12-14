@@ -1,3 +1,4 @@
+import symbols from "@fontsource/noto-emoji/files/noto-emoji-2-400-normal.woff?url";
 import { themes, headingScale } from "./themes";
 import pdfMake from "pdfmake/build/pdfmake";
 import { fontFiles } from "./fonts";
@@ -12,7 +13,9 @@ pdfMake.setUrlAccessPolicy((url) => new URL(url).origin === location.origin);
 pdfMake.setUrlResourceCaching(true);
 pdfMake.setFonts(
   Object.fromEntries(
-    Object.entries(fontFiles).map(([name, urls]) => [name, family(...urls)]),
+    Object.entries({ ...fontFiles, Symbols: Array(4).fill(symbols) }).map(
+      ([name, urls]) => [name, family(...urls)],
+    ),
   ),
 );
 export async function downloadPdf(
@@ -77,15 +80,15 @@ export async function downloadPdf(
       const text = attrs.preserveLeadingSpaces
         ? node.textContent
         : node.textContent.replace(/\n/g, " ");
-      if (text.includes("✅"))
-        return [
-          {
-            ...attrs,
-            color: "#087544",
-            text: text.replace(/✅\s*Yes/g, "Yes").replaceAll("✅", "[x]"),
-          },
-        ];
-      return [{ ...attrs, text }];
+      if (!text.includes("✅")) return [{ ...attrs, text }];
+      return text
+        .split(/(✅+)/)
+        .filter(Boolean)
+        .map((part) =>
+          part.startsWith("✅")
+            ? { ...attrs, text: part, font: "Symbols" }
+            : { ...attrs, text: part },
+        );
     }
     const run = { ...attrs };
     switch (node.tagName) {
@@ -122,6 +125,7 @@ export async function downloadPdf(
           Object.assign(run, {
             font: "Mono",
             background: style.code,
+            ...(style.banner && node.closest("h1") && { color: style.accent }),
             fontSize: size * 0.88,
             wordBreak: "break-all",
           });
@@ -130,7 +134,8 @@ export async function downloadPdf(
         const href = node.getAttribute("href");
         if (/^(https?:|mailto:)/i.test(href))
           Object.assign(run, {
-            color: style.accent,
+            color:
+              style.banner && node.closest("h1") ? style.title : style.accent,
             decoration: "underline",
             link: href,
           });
@@ -144,6 +149,22 @@ export async function downloadPdf(
       }
     }
     return Array.from(node.childNodes).flatMap((child) => inline(child, run));
+  }
+
+  // pdfmake renders images as blocks, never as entries in a text array.
+  function richContent(el, maxWidth) {
+    const runs = inline(el);
+    if (!runs.some((run) => run.image)) return { text: runs };
+    const stack = [];
+    for (const run of runs) {
+      if (run.image) {
+        stack.push({ image: run.image, maxWidth, maxHeight: 480 });
+      } else {
+        if (!stack.at(-1)?.text) stack.push({ text: [] });
+        stack.at(-1).text.push(run);
+      }
+    }
+    return { stack };
   }
 
   function blocks(parent, depth = 0) {
@@ -174,7 +195,7 @@ export async function downloadPdf(
         const level = Number(tag[1]);
         const title = level === 1;
         const heading = {
-          text: inline(el),
+          ...richContent(el, title && style.banner ? width - 24 : width),
           fontSize: size * scale[level - 1],
           lineHeight: 0.98,
           bold: true,
@@ -239,9 +260,15 @@ export async function downloadPdf(
           ]),
         );
       } else if (tag === "TABLE") {
+        const columns = el.rows[0].cells.length;
+        const cellWidth =
+          (width - grid.vLineWidth() * (columns + 1)) / columns -
+          grid.paddingLeft() -
+          grid.paddingRight();
         const body = Array.from(el.rows, (row) =>
           Array.from(row.cells, (cell) => ({
-            text: inline(cell),
+            ...richContent(cell, Math.max(1, cellWidth)),
+            wordBreak: "break-all",
             bold: cell.tagName === "TH",
             fillColor: cell.tagName === "TH" ? style.table : undefined,
             alignment: cell.style.textAlign || "left",
@@ -250,7 +277,7 @@ export async function downloadPdf(
         result.push({
           table: {
             headerRows: 1,
-            widths: Array(body[0].length).fill("*"),
+            widths: Array(columns).fill("*"),
             body,
           },
           layout: grid,

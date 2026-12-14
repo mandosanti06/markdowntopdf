@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,6 +21,13 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run build
+      - name: Test production build in Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pdf-tests"
+          source "$RUNNER_TEMP/pdf-tests/bin/activate"
+          python3 -m pip install --only-binary=:all: -r requirements-test.txt
+          npx playwright install --with-deps --only-shell chromium
+          npm test
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist
