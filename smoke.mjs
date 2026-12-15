@@ -44,6 +44,38 @@ try {
   await page.frameLocator("iframe").locator("article h1").waitFor();
   await page.evaluate(() => document.fonts.ready);
   if (process.env.SCREEN) await page.screenshot({ path: process.env.SCREEN });
+  const workspace = page.getByRole("complementary", { name: "Workspace" });
+  const codeHeading = workspace.getByRole("button", { name: "Code example" });
+  await button("Zoom in").click();
+  await button("Zoom in").click();
+  await codeHeading.click();
+  await workspace
+    .locator('button[aria-current="location"]', { hasText: "Code example" })
+    .waitFor();
+  assert.equal(
+    await page.locator(".cm-activeLine").innerText(),
+    "## Code example",
+  );
+  assert(await page.locator(".scroll").evaluate((el) => el.scrollTop > 0));
+  await button("120%").click();
+  await button("Hide sidebar").click();
+  assert(!(await workspace.isVisible()));
+  await button("Show sidebar").click();
+  await workspace.waitFor();
+  const splitter = page.getByRole("separator", { name: "Editor width" });
+  const width = () => page.locator(".editor").evaluate((el) => el.clientWidth);
+  const original = await width();
+  await splitter.press("ArrowRight");
+  assert((await width()) > original);
+  const grip = await splitter.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 90, grip.y + grip.height / 2, { steps: 5 });
+  await page.mouse.up();
+  assert((await width()) < original);
+  await splitter.dblclick();
+  assert.equal(await width(), original);
+  await button("Welcome to Markdown").click();
   const [pdf] = await Promise.all([
     page.waitForEvent("download"),
     button("Download PDF").click(),
@@ -106,12 +138,18 @@ try {
   await button("Done").click();
   await button("Files").click();
   await page.getByRole("button", { name: "Duplicate untitled.md" }).click();
-  await page.getByText("untitled (2).md", { exact: true }).waitFor();
+  await button("untitled (2).md").waitFor();
   await button("Find").click();
   await page.locator(".cm-search").waitFor();
   await page.keyboard.press("Escape");
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 820 });
+    await button("Document outline").click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Local persistence" })
+      .click();
+    await page.locator(".cm-content:focus").waitFor();
     await button("Preview").click();
     await page.frameLocator("iframe").locator("article").waitFor();
     assert(

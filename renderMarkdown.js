@@ -77,7 +77,25 @@ function countWords(tokens) {
 export function renderMarkdown(text) {
   const env = {};
   const tokens = md.parse(text, env);
+  const outline = [];
+  tokens.forEach((token, i) => {
+    if (token.type !== "heading_open") return;
+    const title = tokens[i + 1].children
+      .map((part) =>
+        part.type === "softbreak" || part.type === "hardbreak"
+          ? " "
+          : part.content,
+      )
+      .join("")
+      .trim();
+    outline.push({
+      line: token.map[0] + 1,
+      level: Number(token.tag.slice(1)),
+      title: title || "Untitled heading",
+    });
+  });
   return {
+    outline,
     words: countWords(tokens),
     html: md.renderer.render(tokens, md.options, env),
   };

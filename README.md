@@ -4,6 +4,8 @@
 
 Write Markdown or drop in a .md, .markdown or .txt file. Use Files to switch documents or download a Markdown backup. Choose from six themes and eleven bundled typefaces. Use the palette button to write or import custom CSS, then download the stylesheet to reuse it. The theme, font, page settings and CSS save with each file.
 
+On desktop, switch files in the sidebar or select a heading in Document outline to jump to that section in both panes. Use the sidebar button next to Editor to make more room. Drag the divider to resize the panes, or focus it and use the arrow keys. Double-click it or press Enter to reset. On narrow screens, switch between Editor and Preview and open the outline from the list icon beside Editor.
+
 The + menu inserts examples for tables, fenced code, nested lists, checklists, Mermaid flowcharts and KaTeX math. Use $x^2$ for inline math or $$ on separate lines around a display equation. Click checkboxes in the preview to edit the matching Markdown task. The reading estimate counts each math expression once. Use Ctrl or Command with F to find and replace, O for the file switcher, S to export, and / for shortcuts.
 
 Regular Markdown downloads directly as a PDF. For custom CSS, math or diagrams, the export button opens the print dialog. Choose Save as PDF with background graphics enabled and browser headers and footers disabled. Math support uses the KaTeX subset of LaTeX. Mermaid loads on demand and diagrams are displayed as inert SVG images.

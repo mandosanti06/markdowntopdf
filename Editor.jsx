@@ -10,6 +10,8 @@ import {
   Decoration,
   WidgetType,
   drawSelection,
+  highlightActiveLine,
+  highlightActiveLineGutter,
   keymap,
   lineNumbers,
 } from "@codemirror/view";
@@ -29,44 +31,51 @@ import { tags } from "@lezer/highlight";
 
 const theme = EditorView.theme({
   "&": {
-    "--md-ink": "#293531",
-    "--md-subtle": "#8b9692",
-    "--md-accent": "#10725b",
-    "--md-tint": "#e9f6f0",
+    "--md-ink": "#162338",
+    "--md-subtle": "#63728a",
+    "--md-accent": "#1e46bd",
+    "--md-markup": "#7035b6",
+    "--md-tint": "#eaf2ff",
     "--md-bg": "#fff",
-    "--md-string": "#ac513a",
+    "--md-string": "#01765e",
     height: "100%",
     color: "var(--md-ink)",
     background: "var(--md-bg)",
   },
   ".dark &": {
-    "--md-ink": "#e0eae6",
-    "--md-subtle": "#8fa49d",
-    "--md-accent": "#80ddbd",
-    "--md-tint": "#224238",
-    "--md-bg": "#172320",
-    "--md-string": "#f2b590",
+    "--md-ink": "#e1e8f4",
+    "--md-subtle": "#96a9c1",
+    "--md-accent": "#8cbaff",
+    "--md-markup": "#d2afff",
+    "--md-tint": "#253956",
+    "--md-bg": "#152135",
+    "--md-string": "#72dfc4",
     colorScheme: "dark",
   },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": {
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-    fontSize: "15px",
-    lineHeight: "1.72",
+    fontFamily: '"Roboto Mono", ui-monospace, Menlo, Consolas, monospace',
+    fontSize: "14.5px",
+    lineHeight: "1.65",
     overflow: "auto",
   },
-  ".cm-content": { padding: "19px 0 50px", caretColor: "var(--md-accent)" },
+  ".cm-content": { padding: "14px 0 50px", caretColor: "var(--md-accent)" },
   ".cm-cursor": { borderLeftColor: "var(--md-accent)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
-    background: "#32aa8b44",
+  ".cm-activeLine": { background: "var(--md-tint)" },
+  ".cm-activeLineGutter": {
+    background: "var(--md-tint)",
+    color: "var(--md-accent)",
   },
-  ".cm-line": { padding: "0 16px" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
+    background: "#628ce15c",
+  },
+  ".cm-line": { padding: "0 14px 0 12px" },
   ".cm-gutters": {
     background: "var(--md-bg)",
     border: "none",
     color: "var(--md-subtle)",
     fontSize: "13px",
-    lineHeight: "25.8px",
+    lineHeight: "calc(14.5px * 1.65)",
   },
   ".cm-lineNumbers .cm-gutterElement": {
     minWidth: "42px",
@@ -81,7 +90,7 @@ const theme = EditorView.theme({
   ".cm-panels.cm-panels-top": {
     background: "var(--md-bg)",
     color: "var(--md-ink)",
-    borderBottom: "1px solid #91aa9f55",
+    borderBottom: "1px solid var(--line)",
   },
   ".cm-panel.cm-search": {
     padding: "9px 32px 9px 14px",
@@ -100,7 +109,7 @@ const theme = EditorView.theme({
     minWidth: "0",
     margin: "0",
     padding: "0",
-    accentColor: "#10725b",
+    accentColor: "var(--md-accent)",
   },
   ".cm-panel.cm-search .cm-textfield": {
     background: "var(--md-bg)",
@@ -108,7 +117,7 @@ const theme = EditorView.theme({
     padding: "6px 9px",
     margin: "3px",
     width: "min(165px, 46vw)",
-    border: "1px solid #91aa9f88",
+    border: "1px solid var(--line)",
     borderRadius: "6px",
     font: "inherit",
   },
@@ -139,17 +148,17 @@ const theme = EditorView.theme({
 });
 
 const colors = HighlightStyle.define([
-  { tag: tags.quote, color: "var(--md-accent)" },
+  { tag: tags.quote, color: "var(--md-markup)" },
   {
     tag: tags.heading,
     color: "var(--md-accent)",
     fontWeight: "bold",
-    fontSize: "1.1em",
   },
-  { tag: tags.strong, fontWeight: "bold" },
-  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strong, fontWeight: "bold", color: "var(--md-markup)" },
+  { tag: tags.emphasis, fontStyle: "italic", color: "var(--md-markup)" },
   { tag: tags.strikethrough, textDecoration: "line-through" },
-  { tag: [tags.link, tags.keyword], color: "var(--md-accent)" },
+  { tag: tags.link, color: "var(--md-accent)" },
+  { tag: tags.keyword, color: "var(--md-markup)" },
   { tag: tags.string, color: "var(--md-string)" },
   { tag: tags.comment, color: "var(--md-subtle)" },
 ]);
@@ -309,7 +318,7 @@ function format(view, action, dataURL) {
 }
 
 export default forwardRef(function Editor(
-  { value, onChange, onBlockChange },
+  { value, onChange, onBlockChange, onLineChange },
   ref,
 ) {
   const host = useRef(null);
@@ -318,11 +327,22 @@ export default forwardRef(function Editor(
   change.current = onChange;
   const block = useRef(onBlockChange);
   block.current = onBlockChange;
+  const line = useRef(onLineChange);
+  line.current = onLineChange;
   useImperativeHandle(
     ref,
     () => ({
       format: (action, dataURL) => format(editor.current, action, dataURL),
       focus: () => editor.current.focus(),
+      goToLine(number) {
+        const view = editor.current;
+        const anchor = view.state.doc.line(number).from;
+        view.dispatch({
+          selection: { anchor },
+          effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+        });
+        view.focus();
+      },
     }),
     [],
   );
@@ -335,6 +355,8 @@ export default forwardRef(function Editor(
         extensions: [
           theme,
           lineNumbers(),
+          highlightActiveLine(),
+          highlightActiveLineGutter(),
           history(),
           search({ top: true }),
           drawSelection(),
@@ -361,14 +383,18 @@ export default forwardRef(function Editor(
           ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) change.current(update.state.doc.toString());
-            if (update.docChanged || update.selectionSet)
+            if (update.docChanged || update.selectionSet) {
               block.current?.(currentBlock(update.state));
+              const { doc, selection } = update.state;
+              line.current?.(doc.lineAt(selection.main.head).number);
+            }
           }),
         ],
       }),
     });
     editor.current = view;
     block.current?.(currentBlock(view.state));
+    line.current?.(1);
     return () => view.destroy();
   }, []);
 

@@ -37,7 +37,7 @@ export default forwardRef(function Paper(
   const letter = settings.paper === "Letter";
   const width = letter ? 816 : 794;
   const factor =
-    ((Math.min(width, space * (space < 500 ? 0.94 : 0.87)) / width) * zoom) /
+    ((Math.min(width, space * (space < 500 ? 0.94 : 0.9)) / width) * zoom) /
     100;
   const pageHeight = Math.max(letter ? 1056 : 1123, height);
   useLayoutEffect(() => {
@@ -84,6 +84,15 @@ export default forwardRef(function Paper(
   useImperativeHandle(
     ref,
     () => ({
+      showHeading(index, viewport) {
+        const heading = doc?.querySelectorAll("article :is(h1,h2,h3,h4,h5,h6)")[
+          index
+        ];
+        if (!heading || !viewport?.clientHeight) return;
+        // The iframe scales the page, while the outer viewport owns scrolling.
+        const top = heading.getBoundingClientRect().top * factor;
+        viewport.scrollTop = index === 0 ? 0 : top;
+      },
       async print() {
         if (!doc) throw Error("Preview unavailable");
         await rendering.current;
@@ -94,7 +103,7 @@ export default forwardRef(function Paper(
         frame.current.contentWindow.print();
       },
     }),
-    [doc],
+    [doc, factor],
   );
   return (
     <div className="paperBox" ref={box}>
